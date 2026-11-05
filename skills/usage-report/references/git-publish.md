@@ -8,6 +8,10 @@
 
 `source_unstable_or_unreadable`은 읽기 실패·불완전 JSON·수집 중 변경을 포함하고 최신 데이터 보존을 보장하지 못하므로 차단한다. 충돌·무결성·원본 감소·필수 루트 접근 실패와 알 수 없는 issue도 차단한다. 보존 누락과 차단 issue가 섞이면 전체 발행을 보류한다.
 
+복구할 원본을 찾지 못한 NUL-only 손상 줄은 사용자가 불완전 집계 재개를 승인한 경우에만 `tracking.json`의 `accepted_source_gaps`에 등록할 수 있다. 원본과 설정을 먼저 별도 보존하고, 절대 원본 경로의 기존 `digest()`를 키로 `{reason: "verified_null_corruption", lines: [{line: <1부터 시작>, bytes: <줄바꿈 제외 길이>, sha256: <손상 바이트 SHA256>}]}`를 기록한다. 일반 JSON 오류·부분 NUL·추가 오류는 허용하지 않는다. 원본은 수정하지 않으며 줄 번호·길이·해시가 바뀌거나 기존 사용량이 감소하면 다시 차단한다. 승인 설정도 캐시 fingerprint에 포함한다.
+
+해당 원본의 정상 레코드만 수집하고 `source_gap_accepted`를 health에 보존한다. 캐시 재사용과 원본 부재 시에도 경고를 유지하며, 발행은 허용하되 `collection_attention`을 숨기지 않는다. 손상 줄의 내용·토큰량은 추정하지 않는다. 이전 exporter도 알 수 없는 경고를 attention으로 유지하므로 누락 없는 정상 수집으로 보고하지 않는다. 원본 복구 후에는 승인 항목 제거와 재검증이 필요하다.
+
 기존 `collectionBlocked` 복구 순서:
 
 1. `run.json`의 `last_collection.issues`를 확인한다. 읽기 오류가 남으면 원본을 보존한 상태에서 손상·진행 중 쓰기 여부와 정상 원본 복구 가능성을 먼저 확인한다. 캐시 삭제, 손상 줄 삭제, marker 수동 초기화로 검사를 우회하지 않는다.

@@ -55,6 +55,34 @@ class StoreTests(unittest.TestCase):
         _, second=store.scan(self.cfg); self.assertEqual(second['files_parsed'],0)
         contents=''.join(p.read_text() for p in Path(self.cfg['worktree']).rglob('*.json'))
         self.assertNotIn('/private/',contents); self.assertNotIn('"r"',contents)
+    def test_approved_null_gap_preserves_original_and_warning_on_cached_scan(self):
+        import hashlib
+        source = self.source()
+        original = source.read_bytes() + b'\n' + b'\0' * 19 + b'\n'
+        source.write_bytes(original)
+        snapshot, quality = store.scan(self.cfg)
+        self.assertFalse(store.publish(self.cfg, snapshot, quality))
+        self.cfg['accepted_source_gaps'] = {store.digest(str(source.resolve())): {
+            'reason': 'verified_null_corruption',
+            'lines': [{'line': 4, 'bytes': 19, 'sha256': hashlib.sha256(b'\0' * 19).hexdigest()}]}}
+        for cached in (False, True):
+            snapshot, quality = store.scan(self.cfg)
+            self.assertEqual(quality['issues'][0]['code'], 'source_gap_accepted')
+            self.assertEqual(quality['files_parsed'], 0 if cached else 1)
+            self.assertTrue(store.publish(self.cfg, snapshot, quality))
+            self.assertEqual(snapshot['records'][0]['input'], 100)
+            self.assertTrue(store.collection_needs_attention(quality, {'schema': 1, 'metrics': 'usage-v1'}))
+            self.assertEqual(source.read_bytes(), original)
+        source.write_bytes(original + b'{broken\n')
+        snapshot, quality = store.scan(self.cfg)
+        self.assertFalse(store.publish(self.cfg, snapshot, quality))
+        source.write_bytes(original.replace(b'\0' * 19, b'\0' * 18))
+        snapshot, quality = store.scan(self.cfg)
+        self.assertFalse(store.publish(self.cfg, snapshot, quality))
+        source.write_bytes(original)
+        self.cfg.pop('accepted_source_gaps')
+        snapshot, quality = store.scan(self.cfg)
+        self.assertFalse(store.publish(self.cfg, snapshot, quality))
     def test_missing_and_regressed_logs_preserve_last_good(self):
         source=self.source(); s,q=store.scan(self.cfg); store.publish(self.cfg,s,q)
         previous=(Path(self.cfg['worktree'])/'devices/test/manifest.json').read_bytes()
@@ -302,6 +330,21 @@ class TaskTests(unittest.TestCase):
     setUp = StoreTests.setUp
     tearDown = StoreTests.tearDown
     source = StoreTests.source
+    def test_configured_task_alias_canonicalizes_new_handles_only(self):
+        args=SimpleNamespace(id='legacy',project='short',tool='Claude',session_id=None,transcript=None,hook_input=None)
+        old=tracker.start_task(self.cfg,args)
+        self.cfg['projects']['short']='muring/short'
+        args.id='new'
+        new=tracker.start_task(self.cfg,args)
+        self.assertEqual(new['project'],'muring/short')
+        self.assertEqual(store.read(Path(self.cfg['state'])/'task-runs'/(old['handle']+'.json'))['project'],'short')
+        result=self.root/'result.json'
+        for start,expected in ((old,'short'),(new,'muring/short')):
+            store.atomic(result,dict(id=start['id'],project='short',status='completed'))
+            with patch.object(tracker,'guard',return_value=Path(self.cfg['worktree'])), patch.object(tracker,'finish_review',return_value={}):
+                end=tracker.finish_task(self.cfg,start['handle'],result)
+            self.assertEqual(store.read(end['path'])['project'],expected)
+
     def test_longest_mapping_and_component_boundary(self):
         projects = {'demo': 'muring/fallback', '/work/demo': 'muring/demo',
                     '/work/demo/app': 'muring/app', 'C:\\Work\\Demo': 'muring/windows'}
@@ -465,6 +508,19 @@ class GitTests(unittest.TestCase):
         git(self.repo,'worktree','add','-qb','usage-data',self.cfg['worktree'])
         (self.repo/'keep').write_text('user work')
     def tearDown(self):self.tmp.cleanup()
+    def test_batch_reads_exact_utf8_blobs_including_duplicate_objects(self):
+        values=[{'title':'한글 검증', 'lines':'first\nsecond'}, {'empty':[]}]
+        ids=[]
+        for value in values:
+            ids.append(subprocess.check_output(['git','-C',str(self.repo),'hash-object','-w','--stdin'],
+                                               input=json.dumps(value,ensure_ascii=False).encode()).decode().strip())
+        self.assertEqual(tracker.read_json_objects(self.repo,ids+[ids[0]]),values+[values[0]])
+        with self.assertRaisesRegex(ValueError,'Missing or invalid'):
+            tracker.read_json_objects(self.repo,['0'*40])
+        tree=git(self.repo,'rev-parse','HEAD^{tree}')
+        with self.assertRaisesRegex(ValueError,'Missing or invalid'):
+            tracker.read_json_objects(self.repo,[tree])
+
     def supplement(self, root=None, ident='task', title='작업'):
         root=Path(root or self.cfg['worktree'])
         task=dict(id=ident,project='muring/demo',sessions=[],status='completed')

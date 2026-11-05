@@ -432,10 +432,10 @@ PowerShell 파일은 UTF-8 BOM, 셸 스크립트는 LF를 유지합니다.
 
 사용량의 지속 수집·양식 승인·정기 실행·작업 결과 기록은 [usage-report 추적 안내](skills/usage-report/references/tracking.md)를 따릅니다. 설치만으로 타이머가 활성화되지 않습니다. 선택 [Git 기반 일일 발행](skills/usage-report/references/git-publish.md)은 하루 1회 수집·usage-data sync 성공 후 main workflow를 호출하고 실행·DB receipt를 검증합니다. 원본은 private Git에 유지하고 DB에는 기존 집계만 전달합니다. 이전 원본 DB 경로는 운영 대상에서 제외하며 공개 projection은 유지합니다.
 
-이미 보존된 원본의 누락(`source_missing_preserved`)만 있으면 집계 저장과 일일 발행을 허용하며 일반 집계 경고(`collection_attention`)에서 제외합니다. 원본 health 상태·issues는 보존합니다. 읽기 오류·충돌·무결성 문제는 계속 차단하고 미상 상태·오래된 기기 경고도 유지하며, 복구 절차는 위 Git 기반 일일 발행 안내를 따릅니다.
+이미 보존된 원본의 누락(`source_missing_preserved`)만 있으면 집계 저장과 일일 발행을 허용하며 일반 집계 경고(`collection_attention`)에서 제외합니다. 원본 health 상태·issues는 보존합니다. 원본과 설정을 백업하고 사용자가 불완전 집계 재개를 승인한 NUL-only 손상 줄은 `accepted_source_gaps`에 줄 번호·길이·해시를 등록해 정상 기록만 수집할 수 있습니다. 이 경우 누락 경고는 유지하며 원본은 수정하지 않습니다. 승인되지 않은 읽기 오류·충돌·무결성 문제는 계속 차단하고 미상 상태·오래된 기기 경고도 유지하며, 복구 절차는 위 Git 기반 일일 발행 안내를 따릅니다.
 
 일일 수집의 로컬 작업 기록 진단은 사용량은 있으나 수행일이 확인된 작업 기록이 없는 날짜·프로젝트와 미종료 작업을 표시합니다. 상태 폴더의 `task-record-diagnostics.txt`에서 확인하며, 날짜 미상·오늘 진행 중 항목은 따로 구분합니다. 진단은 기록을 자동 생성하거나 발행을 차단하지 않습니다.
 
-프로젝트 매핑은 가장 구체적인 절대 경로부터 하위 폴더에 적용됩니다. `usage_tracker.py task-start`와 `task-finish`는 작업별 고유 핸들로 검증된 세션과 시작·종료 구간을 연결합니다. 작업 대상과 세션 출처 프로젝트를 구분하며 식별이나 경계가 불명확한 과거 사용량은 미상으로 유지합니다.
+프로젝트 매핑은 가장 구체적인 절대 경로부터 하위 폴더에 적용됩니다. `usage_tracker.py task-start`와 `task-finish`는 작업별 고유 핸들로 검증된 세션과 시작·종료 구간을 연결합니다. 새 작업의 프로젝트 이름이 설정의 명시적 별칭이면 정식 ID로 기록하며 기존 작업·검증 이력은 소급 변경하지 않습니다. 작업 대상과 세션 출처 프로젝트를 구분하며 식별이나 경계가 불명확한 과거 사용량은 미상으로 유지합니다. 시작 기록을 놓쳤어도 근거 있는 작업 결과는 `task --file`로 남길 수 있습니다. 도구 대기 간격을 짧은 프로세스 종료 제한으로 바꾸지 않으며, 저장 중단 시 원본 결과와 관측된 경계를 확인해 복구합니다.
 
 `usage-report`의 `scripts/usage_publish.py`는 기존 집계를 블로그 대시보드로 내보냅니다. 전송은 `--send`와 별도 HTTPS 수집 API·비밀키가 설정된 환경에서만 실행하며, 로컬 수집 설치만으로 공개하지 않습니다. [연결 절차](skills/usage-report/references/tracking.md#블로그-집계-내보내기)를 참고하세요.

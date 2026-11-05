@@ -36,6 +36,14 @@ class FakeGitHub:
     def contains_revision(self,a,b):return self.includes
 
 class GitPublisherTests(unittest.TestCase):
+    def test_explicit_gap_allows_publish_but_remains_attention(self):
+        gap = dict(code='source_gap_accepted')
+        collected = dict(state='attention', last_collection=dict(state='attention', issues=[gap]))
+        self.assertTrue(gp.collection_publishable(collected))
+        self.assertTrue(store.collection_needs_attention(collected['last_collection'], {'schema': 1, 'metrics': 'usage-v1'}))
+        collected['last_collection']['issues'].append(dict(code='source_unstable_or_unreadable'))
+        self.assertFalse(gp.collection_publishable(collected))
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
         self.cfg=dict(state=str(self.root/'state'),device='device-a',publisher=dict(mode='git-workflow',repository='owner/repo'))

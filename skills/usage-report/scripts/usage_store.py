@@ -195,6 +195,41 @@ def merge_requests(rows):
     # Conflicted records are excluded from certified sums, not arbitrarily selected.
     return [r for key, r in merged.items() if key not in conflicts], sorted(conflicts), len(fallback)
 
+def accepted_null_gaps(source, approval):
+    """Accept only explicitly reviewed, byte-exact NUL-only lines; never edit logs."""
+    if not isinstance(approval, dict) or set(approval) != {'reason', 'lines'} or approval['reason'] != 'verified_null_corruption':
+        raise ValueError('Invalid source gap approval')
+    entries = approval['lines']
+    if not isinstance(entries, list) or not entries:
+        raise ValueError('Missing approved gap lines')
+    expected = {}
+    for entry in entries:
+        if (not isinstance(entry, dict) or set(entry) != {'line', 'bytes', 'sha256'}
+                or type(entry['line']) is not int or entry['line'] < 1
+                or type(entry['bytes']) is not int or entry['bytes'] < 1
+                or not isinstance(entry['sha256'], str) or not re.fullmatch('[a-f0-9]{64}', entry['sha256'])
+                or entry['line'] in expected):
+            raise ValueError('Invalid approved gap line')
+        expected[entry['line']] = entry
+    matched = set()
+    with source.open('rb') as stream:
+        for number, raw in enumerate(stream, 1):
+            if number not in expected:
+                continue
+            data = raw.removesuffix(b'\n').removesuffix(b'\r')
+            entry = expected[number]
+            if (len(data) != entry['bytes'] or data != b'\0' * len(data)
+                    or hashlib.sha256(data).hexdigest() != entry['sha256']):
+                raise ValueError('Approved source gap changed')
+            matched.add(number)
+    if matched != set(expected):
+        raise ValueError('Approved source gap missing')
+    warnings = {f'{source}:{number}: unreadable JSON record (possibly active write)' for number in matched}
+    issue = dict(code='source_gap_accepted', source=digest(str(source.resolve())),
+                 reason=approval['reason'], lines=entries)
+    return warnings, issue
+
+
 def scan(config):
     started = time.monotonic()
     state = Path(config['state'])
@@ -204,7 +239,10 @@ def scan(config):
     start, end = legacy.stamp(cache['since']), now()
     files, seen, issues, roots = cache['files'], set(), [], []
     scanned = 0
-    parser_fingerprint = digest([Path(legacy.__file__).read_text(), Path(__file__).read_text(), config['projects']])
+    approvals = config.get('accepted_source_gaps', {})
+    if not isinstance(approvals, dict):
+        raise ValueError('Invalid source gap approvals')
+    parser_fingerprint = digest([Path(legacy.__file__).read_text(), Path(__file__).read_text(), config['projects'], approvals])
     for root in config['roots']:
         path = Path(root['path']).expanduser()
         roots.append(dict(tool=root['tool'], available=path.is_dir()))
@@ -223,10 +261,17 @@ def scan(config):
                 fingerprint = [stat.st_size, stat.st_mtime_ns]
                 old = files.get(key)
                 if old and old['fingerprint'] == fingerprint and old.get('parser') == parser_fingerprint:
+                    issues.extend(old.get('accepted_gaps', []))
                     continue
                 scanned += 1
+                gap_issues, accepted_warnings = [], set()
+                if digest(key) in approvals:
+                    accepted_warnings, gap = accepted_null_gaps(source, approvals[digest(key)])
+                    gap_issues.append(gap)
                 records, _, _, warnings = legacy.collect([(root['tool'], source)], start, end)
                 events, event_warnings = observations(root['tool'], source, start, end)
+                warnings = [w for w in warnings if w not in accepted_warnings]
+                event_warnings = [w for w in event_warnings if w not in accepted_warnings]
                 current = [normalize(r, config['projects']) for r in records]
                 after = source.stat()
                 if warnings or event_warnings or [after.st_size, after.st_mtime_ns] != fingerprint:
@@ -245,13 +290,15 @@ def scan(config):
                         atomic(state / 'quarantine' / (digest(key) + '.json'), candidate)
                         issues.append(dict(code='source_regression', source=digest(key)))
                         continue
-                files[key] = dict(fingerprint=fingerprint, metrics=METRICS, parser=parser_fingerprint, records=current, events=events)
+                files[key] = dict(fingerprint=fingerprint, metrics=METRICS, parser=parser_fingerprint, records=current, events=events, accepted_gaps=gap_issues)
+                issues.extend(gap_issues)
         except (OSError, ValueError, TypeError, KeyError) as error:
             issues.append(dict(code='source_scan_error', root=digest(str(path)), error_type=type(error).__name__))
     active_records = {digest(r) for key in seen if key in files for r in files[key]['records']}
     active_events = {digest(e) for key in seen if key in files for e in files[key]['events']}
     for key in files.keys() - seen:
         old = files[key]
+        issues.extend(old.get('accepted_gaps', []))
         # A byte-equivalent observed record set at another path is a relocation,
         # not lost coverage (e.g. Codex sessions -> archived_sessions).
         relocated = (all(digest(r) in active_records for r in old['records']) and
@@ -292,10 +339,10 @@ def scan(config):
     return snapshot, quality
 
 def blocking_collection_issues(issues):
-    """Only a missing source with retained data is safe; unknown codes block."""
+    """Reviewed gaps may publish partial coverage; unknown issues still block."""
     if not isinstance(issues, list) or any(not isinstance(issue, dict) for issue in issues):
         raise ValueError('Invalid collection issues')
-    return [issue for issue in issues if issue.get('code') != 'source_missing_preserved']
+    return [issue for issue in issues if issue.get('code') not in ('source_missing_preserved', 'source_gap_accepted')]
 
 
 def collection_needs_attention(health, manifest):
@@ -303,6 +350,8 @@ def collection_needs_attention(health, manifest):
     if not isinstance(health, dict):
         return True
     issues = health.get('issues', [])
+    if isinstance(issues, list) and any(isinstance(i, dict) and i.get('code') == 'source_gap_accepted' for i in issues):
+        return True
     try:
         if blocking_collection_issues(issues):
             return True

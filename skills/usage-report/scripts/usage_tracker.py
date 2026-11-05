@@ -75,6 +75,31 @@ def initialize(args):
     atomic(target / 'devices' / device / 'registration.json', dict(schema=SCHEMA, device=device, registered_at=now().isoformat(), platform=platform.system(), tools=['Codex', 'Claude']))
     return dict(config=str(config_path), device=device, state='prepared_not_enabled')
 
+def read_json_objects(target, objects):
+    """Read the exact enumerated Git blobs in one process, including UTF-8 JSON."""
+    if not objects:
+        return []
+    if any(not re.fullmatch(r'[0-9a-f]{40,64}', oid) for oid in objects):
+        raise ValueError('Invalid Git object identifier')
+    result = subprocess.run(['git', '-C', str(target), 'cat-file', '--batch'],
+                            input=('\n'.join(objects) + '\n').encode(), capture_output=True,
+                            check=True, timeout=90, env=dict(os.environ, GIT_TERMINAL_PROMPT='0'))
+    output, offset, values = result.stdout, 0, []
+    for oid in objects:
+        end = output.find(b'\n', offset)
+        header = output[offset:end].split() if end >= 0 else []
+        if len(header) != 3 or header[0] != oid.encode() or header[1] != b'blob' or not header[2].isdigit():
+            raise ValueError('Missing or invalid Git JSON blob')
+        size = int(header[2]); offset = end + 1
+        if offset + size >= len(output) or output[offset + size:offset + size + 1] != b'\n':
+            raise ValueError('Truncated Git JSON blob')
+        values.append(json.loads(output[offset:offset + size]))
+        offset += size + 1
+    if offset != len(output):
+        raise ValueError('Unexpected Git batch output')
+    return values
+
+
 def validate_presentations(target, index=False, previous=None):
     """Validate the exact staged snapshot as well as the working copy."""
     from usage_presentation import validate, merge_supplements
@@ -82,6 +107,7 @@ def validate_presentations(target, index=False, previous=None):
     import usage_knowledge_reviews as reviews
     records=[]
     if index:
+        entries=[]
         for line in git(target,'ls-files','--stage','-z').split('\0'):
             if not line:continue
             meta,path=line.split('\t',1)
@@ -89,7 +115,8 @@ def validate_presentations(target, index=False, previous=None):
             if not (path.startswith(('task-presentations/','task-activities/')) or re.fullmatch(r'devices/[^/]+/tasks/[^/]+\.json',path) or re.match(r'devices/[^/]+/knowledge-reviews(?:/|$)',path)):continue
             mode,oid,stage=meta.split()
             if mode not in ('100644','100755') or stage!='0':raise ValueError('invalid presentation/task index entry')
-            records.append((path,json.loads(git(target,'show',':'+path))))
+            entries.append((path,oid))
+        records.extend((path,value) for (path,_),value in zip(entries,read_json_objects(target,[oid for _,oid in entries])))
     else:
         paths=list(target.glob('devices/*/tasks/*.json'))
         for directory in (target/'task-presentations',target/'task-activities'):
@@ -102,14 +129,19 @@ def validate_presentations(target, index=False, previous=None):
         records.extend(reviews.records_from(target))
     if previous is not None:
         current=dict(records)
-        for path in git(target,'ls-tree','-r','--name-only',previous).splitlines():
+        entries=[]
+        for line in git(target,'ls-tree','-r','-z',previous).split('\0'):
+            if not line:continue
+            meta,path=line.split('\t',1)
+            if not (path.startswith('task-activities/') or re.fullmatch(r'devices/[^/]+/tasks/[^/]+\.json',path) or re.match(r'devices/[^/]+/knowledge-reviews(?:/|$)',path)):continue
+            mode,kind,oid=meta.split()
+            if kind!='blob' or mode not in ('100644','100755'):raise ValueError('Invalid historical task object')
+            entries.append((path,oid))
+        for (path,_),old in zip(entries,read_json_objects(target,[oid for _,oid in entries])):
             if re.match(r'devices/[^/]+/knowledge-reviews(?:/|$)',path):
-                old=json.loads(git(target,'show',previous+':'+path))
                 if current.get(path) != old:
                     raise ValueError('Existing knowledge-review attempts must be preserved')
                 continue
-            if not (path.startswith('task-activities/') or re.fullmatch(r'devices/[^/]+/tasks/[^/]+\.json',path)):continue
-            old=json.loads(git(target,'show',previous+':'+path))
             if 'activity' in old:
                 usage_activity.validate_transition(old['activity'],current.get(path,{}).get('activity'))
     tasks={};conflicts=set();supplements=[];activities=[];review_records=[]
@@ -342,17 +374,18 @@ def record_task(config, source):
 
 def start_task(config, args):
     require_id(args.id)
-    if not re.fullmatch(r'[a-zA-Z0-9_./-]{1,120}', args.project) or '..' in args.project:
+    project = config.get('projects', {}).get(args.project, args.project)
+    if not isinstance(project, str) or not re.fullmatch(r'[a-zA-Z0-9_./-]{1,120}', project) or '..' in project:
         raise ValueError('use a canonical target project identifier')
     since = now().isoformat()
     identity = identify(config, args.tool, args.session_id, args.transcript, args.hook_input)
     handle = uuid.uuid4().hex
     timezone = config.get('timezone', 'Asia/Seoul')
     occurred_on = datetime.fromisoformat(since).astimezone(ZoneInfo(timezone)).date().isoformat()
-    draft = dict(id=args.id, project=args.project, since=since, identity=identity,
+    draft = dict(id=args.id, project=project, since=since, identity=identity,
                  occurred_on=occurred_on, date_timezone=timezone)
     atomic(Path(config['state']) / 'task-runs' / (handle + '.json'), draft)
-    return dict(handle=handle, id=args.id, project=args.project, since=since, identity=identity)
+    return dict(handle=handle, id=args.id, project=project, since=since, identity=identity)
 
 def review_task(config, handle, record_confirmed=False):
     from usage_knowledge import task_context, review, selection_events
@@ -407,6 +440,10 @@ def finish_task(config, handle, source):
     if draft.get('result'):
         return dict(path=draft['result'], state='already_finished', knowledgeReview=finish_review(config, handle))
     data = read(source)
+    if data.get('project') != draft['project']:
+        candidate = data.get('project')
+        if isinstance(candidate, str) and config.get('projects', {}).get(candidate) == draft['project']:
+            data['project'] = draft['project']
     if data.get('id') != draft['id'] or data.get('project') != draft['project']:
         raise ValueError('task result must match the handle target')
     if any(data.get(k) for k in ('sessions', 'intervals', 'since', 'until')):
