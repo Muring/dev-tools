@@ -6,7 +6,9 @@
 
 `source_missing_preserved`만 있으면 보존된 데이터와 새로 수집한 데이터를 저장하고 일일 sync/발행을 진행한다. 호환 manifest가 있는 기기의 해당 경고만으로는 aggregate의 일반 `collection_attention`을 만들지 않는다. `run.json`의 `attention`과 원본 기기 health·issues는 보존한다. 차단 issue가 섞이거나 health가 미상이면 경고를 유지하며, `stale_device`·무결성 오류 등 다른 problems는 제거하지 않는다. 이 표시 변경은 수정된 exporter가 집계를 생성할 때 적용되며, 원격 workflow가 고정한 이전 exporter에는 로컬 수정만으로 반영되지 않는다.
 
-`source_unstable_or_unreadable`은 읽기 실패·불완전 JSON·수집 중 변경을 포함하고 최신 데이터 보존을 보장하지 못하므로 차단한다. 충돌·무결성·원본 감소·필수 루트 접근 실패와 알 수 없는 issue도 차단한다. 보존 누락과 차단 issue가 섞이면 전체 발행을 보류한다.
+수집과 관측 추출은 같은 바이트 스냅샷을 사용한다. 열린 파일과 경로의 inode·크기·mtime·ctime을 읽기 전후와 추출 후에 대조하고, 변경 또는 작성 중 마지막 줄은 제한된 재시도를 거친다. 완전한 JSON 객체는 마지막 개행이 없어도 수집한다. 해결되지 않은 usage 손상·읽기 실패·변경은 `source_unstable_or_unreadable`로 차단하고 이전 정상 기록을 보존한다. 충돌·무결성·원본 감소·필수 루트 접근 실패와 알 수 없는 issue도 차단한다.
+
+예외적으로 Claude의 비집계 `cost-state`가 바깥 닫는 중괄호 하나만 없는 경우, 전체 후보의 JSON 파싱·중복 키 부재·고정된 scalar 필드 집합과 자료형·비음수 유한 수치·완전한 레코드에서 확인한 단일 세션 UUID·마지막 13자리 밀리초 startTime을 모두 검증한다. EOF 또는 이후 쓰기로 내부 줄이 된 경우에도 `source_auxiliary_truncated`와 줄 번호·길이·해시를 보존하고 발행을 허용한다. 후보 객체는 분류에만 쓰며 복구 레코드나 사용량으로 추가하지 않는다. 문자열 type 검색, 다른 스키마, NUL, 실제 usage 손상은 이 규칙에 포함하지 않는다. 원본을 고치지 않으며 원본 감소·중복 검사와 기존 NUL 승인 경계도 그대로 유지한다.
 
 복구할 원본을 찾지 못한 NUL-only 손상 줄은 사용자가 불완전 집계 재개를 승인한 경우에만 `tracking.json`의 `accepted_source_gaps`에 등록할 수 있다. 원본과 설정을 먼저 별도 보존하고, 절대 원본 경로의 기존 `digest()`를 키로 `{reason: "verified_null_corruption", lines: [{line: <1부터 시작>, bytes: <줄바꿈 제외 길이>, sha256: <손상 바이트 SHA256>}]}`를 기록한다. 일반 JSON 오류·부분 NUL·추가 오류는 허용하지 않는다. 원본은 수정하지 않으며 줄 번호·길이·해시가 바뀌거나 기존 사용량이 감소하면 다시 차단한다. 승인 설정도 캐시 fingerprint에 포함한다.
 

@@ -7,8 +7,11 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+import sys
 from pathlib import Path, PureWindowsPath
 from zoneinfo import ZoneInfo
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import usage_source
 
 FIELDS = ('input', 'cache_read', 'cache_write', 'output', 'reasoning')
 
@@ -27,18 +30,12 @@ def project(cwd):
         return normalized.split('/orca/workspaces/', 1)[1].split('/')[0]
     return normalized.rstrip('/').rsplit('/', 1)[-1] or 'unknown'
 
-def rows(path, warnings):
-    try:
-        with path.open(encoding='utf-8') as stream:
-            for number, line in enumerate(stream, 1):
-                try:
-                    yield number, json.loads(line)
-                except (ValueError, UnicodeError):
-                    warnings.append(f'{path}:{number}: unreadable JSON record (possibly active write)')
-    except OSError as error:
-        warnings.append(f'{path}: {error.strerror}')
+def rows(path, warnings, tool=None):
+    source = usage_source.read_source(path, tool)
+    warnings.extend(source['warnings'])
+    yield from source['rows']
 
-def collect(roots, start, end):
+def collect(roots, start, end, snapshots=None):
     records, sessions, warnings = {}, {}, []
     stats = collections.Counter()
     def inside(t): return t is not None and start <= t < end
@@ -65,7 +62,12 @@ def collect(roots, start, end):
             # Metadata-only pass decides authoritative Codex accounting source.
             has_records, meta, cwd = False, {}, ''
             legacy_before_records = False
-            data = list(rows(path, warnings))
+            source = (snapshots or {}).get(identity)
+            if source is None:
+                source = usage_source.read_source(path, tool)
+            data = source['rows']
+            warnings.extend(source['warnings'])
+            stats['verified_auxiliary_fragments_not_added'] += len(source['notes'])
             for _, d in data:
                 if d.get('type') == 'session_meta':
                     meta = d.get('payload', {})

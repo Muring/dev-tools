@@ -11,6 +11,7 @@ import time
 from zoneinfo import ZoneInfo
 
 import usage_report as legacy
+import usage_source
 
 SCHEMA = 1
 METRICS = 'usage-v1'
@@ -83,11 +84,11 @@ def valid_usage(r):
     return (all(isinstance(r.get(f), int) and not isinstance(r[f], bool) and r[f] >= 0 for f in FIELDS)
             and r['cache_read'] + r['cache_write'] <= r['input'] and r['reasoning'] <= r['output'])
 
-def observations(tool, path, start, end):
+def observations(tool, path, start, end, data=None):
     """Extract only observable facts; argument signatures never leave this function."""
     result, warnings, repeated = {}, [], collections.Counter()
     sid = path.stem
-    for line, row in legacy.rows(path, warnings):
+    for line, row in (legacy.rows(path, warnings, tool) if data is None else data):
         payload = row.get('payload') or {}
         if row.get('type') == 'session_meta':
             sid = payload.get('id', sid)
@@ -242,7 +243,8 @@ def scan(config):
     approvals = config.get('accepted_source_gaps', {})
     if not isinstance(approvals, dict):
         raise ValueError('Invalid source gap approvals')
-    parser_fingerprint = digest([Path(legacy.__file__).read_text(), Path(__file__).read_text(), config['projects'], approvals])
+    parser_fingerprint = digest([Path(legacy.__file__).read_text(), Path(__file__).read_text(),
+                                 Path(usage_source.__file__).read_text(), config['projects'], approvals])
     for root in config['roots']:
         path = Path(root['path']).expanduser()
         roots.append(dict(tool=root['tool'], available=path.is_dir()))
@@ -260,22 +262,33 @@ def scan(config):
                 stat = source.stat()
                 fingerprint = [stat.st_size, stat.st_mtime_ns]
                 old = files.get(key)
-                if old and old['fingerprint'] == fingerprint and old.get('parser') == parser_fingerprint:
+                if (old and old['fingerprint'] == fingerprint and old.get('parser') == parser_fingerprint
+                        and old.get('identity') == usage_source.identity(stat)):
                     issues.extend(old.get('accepted_gaps', []))
+                    issues.extend(old.get('source_notes', []))
                     continue
                 scanned += 1
-                gap_issues, accepted_warnings = [], set()
-                if digest(key) in approvals:
-                    accepted_warnings, gap = accepted_null_gaps(source, approvals[digest(key)])
-                    gap_issues.append(gap)
-                records, _, _, warnings = legacy.collect([(root['tool'], source)], start, end)
-                events, event_warnings = observations(root['tool'], source, start, end)
+                for attempt in range(3):
+                    shared = usage_source.read_source(source, root['tool'])
+                    fingerprint = shared['fingerprint']
+                    gap_issues, accepted_warnings = [], set()
+                    if digest(key) in approvals:
+                        accepted_warnings, gap = accepted_null_gaps(source, approvals[digest(key)])
+                        gap_issues.append(gap)
+                    records, _, _, warnings = legacy.collect([(root['tool'], source)], start, end, {key: shared})
+                    events, event_warnings = observations(root['tool'], source, start, end, data=shared['rows'])
+                    after = source.stat()
+                    if shared['identity'] == usage_source.identity(after):
+                        break
+                    if attempt < 2:
+                        time.sleep(0.05)
                 warnings = [w for w in warnings if w not in accepted_warnings]
                 event_warnings = [w for w in event_warnings if w not in accepted_warnings]
                 current = [normalize(r, config['projects']) for r in records]
-                after = source.stat()
-                if warnings or event_warnings or [after.st_size, after.st_mtime_ns] != fingerprint:
-                    issues.append(dict(code='source_unstable_or_unreadable', source=digest(key), count=len(warnings) + len(event_warnings)))
+                if warnings or event_warnings or shared['identity'] != usage_source.identity(after):
+                    issues.append(dict(code='source_unstable_or_unreadable', source=digest(key),
+                                       count=len(warnings) + len(event_warnings),
+                                       pending_tail=shared['pending_tail']))
                     continue
                 if any(not valid_usage(r) for r in current):
                     issues.append(dict(code='invalid_usage', source=digest(key)))
@@ -285,13 +298,17 @@ def scan(config):
                     present = {r['key']: r for r in current}
                     removed = set(before) - set(present)
                     decreased = [k for k in before.keys() & present.keys() if any(present[k][f] < before[k][f] for f in FIELDS)]
-                    if stat.st_size < old['fingerprint'][0] or removed or decreased:
+                    if fingerprint[0] < old['fingerprint'][0] or removed or decreased:
                         candidate = dict(source=digest(key), previous=digest(old['records']), records=current, events=events, fingerprint=fingerprint, metrics=METRICS, parser=parser_fingerprint, observed_at=end.isoformat())
                         atomic(state / 'quarantine' / (digest(key) + '.json'), candidate)
                         issues.append(dict(code='source_regression', source=digest(key)))
                         continue
-                files[key] = dict(fingerprint=fingerprint, metrics=METRICS, parser=parser_fingerprint, records=current, events=events, accepted_gaps=gap_issues)
+                source_notes = [dict(note, source=digest(key)) for note in shared['notes']]
+                files[key] = dict(fingerprint=fingerprint, identity=shared['identity'], metrics=METRICS,
+                                  parser=parser_fingerprint, records=current, events=events,
+                                  accepted_gaps=gap_issues, source_notes=source_notes)
                 issues.extend(gap_issues)
+                issues.extend(source_notes)
         except (OSError, ValueError, TypeError, KeyError) as error:
             issues.append(dict(code='source_scan_error', root=digest(str(path)), error_type=type(error).__name__))
     active_records = {digest(r) for key in seen if key in files for r in files[key]['records']}
@@ -299,6 +316,7 @@ def scan(config):
     for key in files.keys() - seen:
         old = files[key]
         issues.extend(old.get('accepted_gaps', []))
+        issues.extend(old.get('source_notes', []))
         # A byte-equivalent observed record set at another path is a relocation,
         # not lost coverage (e.g. Codex sessions -> archived_sessions).
         relocated = (all(digest(r) in active_records for r in old['records']) and
@@ -342,7 +360,8 @@ def blocking_collection_issues(issues):
     """Reviewed gaps may publish partial coverage; unknown issues still block."""
     if not isinstance(issues, list) or any(not isinstance(issue, dict) for issue in issues):
         raise ValueError('Invalid collection issues')
-    return [issue for issue in issues if issue.get('code') not in ('source_missing_preserved', 'source_gap_accepted')]
+    return [issue for issue in issues if issue.get('code') not in (
+        'source_missing_preserved', 'source_gap_accepted', 'source_auxiliary_truncated')]
 
 
 def collection_needs_attention(health, manifest):
