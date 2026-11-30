@@ -26,6 +26,18 @@
     "required": false
   },
   {
+    "id": "docker",
+    "title": "Docker Engine",
+    "description": "Ubuntu에 Engine·Compose·Buildx를 설치합니다. sudo 인증이 필요하며 개발 계정을 docker 그룹(관리자 수준 권한)에 추가합니다. 새 로그인 후 sudo 없이 사용할 수 있습니다.",
+    "depends": ["base"],
+    "defaults": {
+      "muring": false,
+      "common": false
+    },
+    "recommend": "never",
+    "required": false
+  },
+  {
     "id": "gh",
     "title": "GitHub CLI",
     "description": "GitHub 로그인과 비공개 저장소 연결에 사용합니다.",

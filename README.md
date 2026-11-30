@@ -112,6 +112,14 @@ python3 linux/content.py apply --commit <확인한-40자리-SHA> --group claude-
 비대화형 전체 설치 JSON에서 콘텐츠 항목을 선택했다면 `"contentCommit": "<확인한-40자리-SHA>"`를 넣어야 합니다.
 대화형 설치와 앱은 변경 확인 단계에서 값을 채웁니다. 콘텐츠를 선택하지 않은 기존 구성에는 필요 없습니다.
 
+## Docker Engine 선택 설치
+
+설치 구성에서 **Docker Engine**을 선택하면 Ubuntu에 Docker 공식 apt 저장소의 Engine·CLI·containerd·Compose·Buildx를 설치합니다. 두 구성 모두 기본은 선택 해제이며 Docker Desktop은 설치하지 않습니다. 이 항목은 새 EXE 빌드부터 제공되며 공용 스킬 업데이트만으로 기존 EXE에 추가되지는 않습니다.
+
+설치에는 Ubuntu의 `sudo` 권한이 필요합니다. 기존 계정에 비밀번호가 있으면 별도 Ubuntu 설치 터미널에서 입력하세요. Docker Hub 계정은 필요하지 않습니다. 설치 대상 Linux 계정을 `docker` 그룹에 추가하므로 해당 계정은 Docker를 통해 관리자 수준 권한을 갖습니다. 설치 후 Ubuntu 로그인 세션을 새로 열면 `docker`를 sudo 없이 실행할 수 있습니다.
+
+systemd가 실행 중이어야 하며, 비활성 상태라면 `/etc/wsl.conf`의 `[boot]` 절에 `systemd=true`를 설정하고 WSL을 재시작한 뒤 재시도합니다. 설치기는 WSL을 자동 종료하지 않습니다. 기존 충돌 패키지는 자동 삭제하지 않고 안내합니다. 검증은 패키지·서비스 자동 시작·실행 상태·Compose·Buildx·로컬 Docker 소켓 연결을 확인하며 테스트 컨테이너는 실행하지 않습니다.
+
 ## 스킬 실행환경 준비
 
 설치 완료 화면의 **스킬 실행환경 준비**에서 공용 명령 연결과 파일·도구 확인 결과를 볼 수 있습니다. **준비 상태 다시 확인**은 대상 Ubuntu를 다시 검사하며, 확인 시각과 확인됨·준비 필요·미확인을 표시합니다. 각 항목을 펼치면 경로 탐색·준비 옵션·변경 내용 확인·실행·결과 파일 열기를 사용할 수 있습니다. 입력을 바꾸면 이전 확인은 무효가 되며, 실패한 작업은 새 계획으로 재시도합니다. 준비 순서와 전체 가이드도 함께 제공합니다. 전체 가이드는 GitHub의 최신 문서를 브라우저에서 열므로 인터넷이 필요합니다.
@@ -163,6 +171,7 @@ python3 /path/to/dev-bootstrap/skills/wait-deploy/scripts/wait_deploy.py --conte
 | Git·Python·curl·빌드 도구 | Required | Required |
 | fnm·Node 22.23.2·Corepack | 선택됨 · Recommended | 선택됨 · Recommended |
 | GitHub CLI | 선택됨 · Recommended | 선택됨 · Recommended |
+| Docker Engine·Compose·Buildx | 선택 해제 | 선택 해제 |
 | Claude Code·Codex | 각각 선택됨 · Recommended | 선택 해제 |
 | zsh·로그인 셸 변경 | 선택됨 · Recommended | 선택 해제 |
 | 프롬프트·zsh 플러그인 | 선택됨 · zsh 사용 시 Recommended | 선택 해제 |

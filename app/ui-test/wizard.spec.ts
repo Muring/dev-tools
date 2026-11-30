@@ -215,14 +215,18 @@ for (const startupFailure of ['snapshot', 'catalog']) {
       await expect(page.getByRole('heading', { name: '환경 확인', exact: true })).toBeVisible();
       await expect.poll(() => page.evaluate(() => (window as any).startupCalls.snapshot)).toBeGreaterThan(3);
       await page.getByRole('button', { name: '설치 구성 선택 →' }).click();
-      await expect(page.getByRole('checkbox')).toHaveCount(24);
+      await expect(page.getByRole('checkbox')).toHaveCount(catalog.length);
       expect(await page.evaluate(() => (window as any).installerRan)).toBeUndefined();
     });
   });
 }
 test('recommended choices preserve existing config and dependency deselection cascades', async ({ page }) => {
   await page.getByRole('button', { name: '설치 구성 선택 →' }).click();
-  await expect(page.getByRole('checkbox')).toHaveCount(24);
+  await expect(page.getByRole('checkbox')).toHaveCount(catalog.length);
+  const docker = page.getByRole('checkbox', { name: 'Docker Engine', exact: false });
+  await expect(docker).not.toBeChecked();
+  await docker.check();
+  await expect(docker).toBeChecked();
   const autoPatch = page.getByRole('checkbox', { name: 'Orca 자동 재패치', exact: false });
   await expect(autoPatch).not.toBeChecked();
   await autoPatch.check();
@@ -239,8 +243,12 @@ test('recommended choices preserve existing config and dependency deselection ca
   await expect(page.getByRole('checkbox', { name: '개인 지식 저장소', exact: false })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Codex Recommended', exact: false })).not.toBeChecked();
   await page.getByRole('button', { name: '공통 개발환경', exact: false }).click();
+  await expect(docker).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Node · fnm', exact: false })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Orca 스킬 연결', exact: false })).not.toBeChecked();
+  await docker.check();
+  await page.getByRole('button', { name: '변경 내용 확인 →' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).testState.config.selected)).toContain('docker');
 });
 test('review, progress, authentication, and incomplete summary are separate', async ({ page }) => {
   test.setTimeout(90_000);

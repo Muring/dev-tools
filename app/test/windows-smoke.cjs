@@ -2,6 +2,7 @@
 // Start the app with --remote-debugging-port=9337 and an isolated LOCALAPPDATA.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
+const catalog = require('../../shared/catalog.json');
 (async () => {
   const browser = await chromium.connectOverCDP('http://127.0.0.1:9337');
   const page = browser
@@ -38,7 +39,7 @@ const assert = require('node:assert/strict');
       error: state.inspection.error,
     };
   });
-  assert.equal(result.catalog, 24);
+  assert.equal(result.catalog, catalog.length);
   assert.equal(result.supported, true);
   assert.equal(result.wsl, true);
   assert.equal(result.linux, true, result.error);
@@ -53,7 +54,11 @@ const assert = require('node:assert/strict');
   assert.deepEqual(errors, []);
   await page.getByRole('button', { name: '설치 구성 선택 →' }).click();
   await page.getByRole('heading', { name: '설치 구성', exact: true }).waitFor();
-  assert.equal(await page.getByRole('checkbox').count(), 24);
+  assert.equal(await page.getByRole('checkbox').count(), catalog.length);
+  const docker = page.getByRole('checkbox', { name: 'Docker Engine', exact: false });
+  assert.equal(await docker.isChecked(), false);
+  await docker.check();
+  assert.equal(await docker.isChecked(), true);
   assert.equal(
     await page.getByRole('checkbox', { name: 'Orca Codex 실행 설정', exact: false }).isChecked(),
     true,

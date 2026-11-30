@@ -22,6 +22,7 @@ check() {
     gh) gh --version >/dev/null 2>&1 && test -s /etc/apt/sources.list.d/github-cli.list ;;
     claude) claude --version >/dev/null 2>&1 ;;
     codex) python3 "$ROOT/codex_install.py" check ;;
+    docker) python3 "$ROOT/docker_engine.py" check ;;
     zsh) [[ "$(getent passwd "$(id -un)" | cut -d: -f7)" = /usr/bin/zsh ]] && python3 "$ROOT/settings.py" check-shell ;;
     shell-theme) test -d "$HOME/.zsh/zsh-autosuggestions" && test -d "$HOME/.zsh/zsh-syntax-highlighting" && python3 "$ROOT/settings.py" check-theme ;;
     shell-replace) python3 "$ROOT/settings.py" check-replace ;;
@@ -68,6 +69,7 @@ apply() {
       apt_install gh ;;
     claude) npm install -g @anthropic-ai/claude-code ;;
     codex) python3 "$ROOT/codex_install.py" install ;;
+    docker) python3 "$ROOT/docker_engine.py" install ;;
     zsh) apt_install zsh; sudo chsh -s /usr/bin/zsh "$(id -un)"; shell_config ;;
     shell-theme)
       mkdir -p "$HOME/.zsh"
