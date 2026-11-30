@@ -170,7 +170,8 @@ def main():
         except BlockingIOError:
             raise ValueError('다른 설치가 실행 중입니다.')
         # Acquire sudo with the visible terminal before piping step output.
-        if not args.check:
+        # Bare 'sudo -v' prompts even with NOPASSWD when a password rule (%sudo) also matches.
+        if not args.check and subprocess.run(['sudo', '-n', 'true'], stderr=subprocess.DEVNULL).returncode != 0:
             subprocess.run(['sudo', '-v'], check=True)
         atomic_json(state / 'config.json', config)
         return execute(config, args.events or state / 'events.jsonl', args.step, args.check)

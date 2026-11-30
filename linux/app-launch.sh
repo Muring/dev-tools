@@ -6,7 +6,10 @@ events="${2:?events path}"
 step="${3:-}"
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ "$(id -u)" != 0 ]] || { echo '개발 계정으로 실행하세요.'; exit 1; }
-sudo -v
+# 'sudo -v' 단독으로는 NOPASSWD 규칙을 무시하고 비밀번호를 요구하는 sudo 자체의 동작 때문에,
+# 같은 계정이 비밀번호 필요 규칙(예: %sudo 그룹)과 NOPASSWD 규칙을 동시에 가지면 항상 비밀번호를 묻는다.
+# 먼저 비대화형으로 시도해 NOPASSWD 계정은 바로 통과시키고, 실제로 비밀번호가 필요한 계정만 묻는다.
+sudo -n true 2>/dev/null || sudo -v
 if ! command -v python3 >/dev/null 2>&1; then
   sudo apt-get update
   sudo apt-get install -y python3

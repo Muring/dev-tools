@@ -1,6 +1,7 @@
 {
   "version": 1,
   "checks": [
+    {"name":"app-launch","command":["python3","tests/app-launch.py","-q"],"paths":["linux/app-launch.sh","linux/runner.py","tests/app-launch.py"],"timeout":60},
     {"name":"blog-connection","command":["python3","tests/blog-connection.py","-q"],"paths":["linux/blog_connection.mjs","linux/skill_setup.py","tests/blog-connection.py"],"timeout":60},
     {"name":"skill-setup","command":["python3","tests/skill-setup.py","-q"],"paths":["linux/skill_setup.py","linux/blog_credentials.py","linux/skill_readiness.py","linux/skill-setup-launch.sh","tests/skill-setup.py"],"timeout":120},
     {"name":"skill-readiness","command":["python3","tests/skill-readiness.py","-q"],"paths":["linux/skill_readiness.py","linux/environment_probe.py","tests/skill-readiness.py"],"timeout":120},
